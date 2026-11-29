@@ -69,6 +69,7 @@ import rich.traceback
 import torch
 import transformers
 from huggingface_hub import HfApi, ModelCard, ModelCardData
+from huggingface_hub.errors import HfHubHTTPError
 from lm_eval.models.huggingface import HFLM
 from optuna import Trial, TrialPruned
 from optuna.exceptions import ExperimentalWarning
@@ -856,6 +857,10 @@ def run():
                     "You can return to this menu later to select a different trial. "
                 )
 
+        # A Hugging Face access token entered at the prompt.
+        # It is only kept in memory, and only until the program exits.
+        prompted_token: str | None = None
+
         while trial_loop_active:
             # Ensure a predefined trial is only processed once.
             if settings.trial_index is not None:
@@ -1122,26 +1127,66 @@ def run():
                             # We don't use huggingface_hub.login() because that stores the token on disk,
                             # and since this program will often be run on rented or shared GPU servers,
                             # it's better to not persist credentials.
-                            token = huggingface_hub.get_token()
-                            if not token:
-                                # NOTE: Unlike for most other values obtained from interactive inputs, it is
-                                #       not possible to set the token via the settings. This is a security
-                                #       precaution to prevent exporting the token under all circumstances.
-                                #       For scripting, the correct way to set the token is through the HF_TOKEN
-                                #       environment variable, or through the HF token file.
-                                token = questionary.password(
-                                    "Hugging Face access token:"
-                                ).ask()
-                            if not token:
-                                continue
+                            token = prompted_token or huggingface_hub.get_token()
+                            user = None
 
-                            user = huggingface_hub.whoami(token)
-                            fullname = user.get(
-                                "fullname",
-                                user.get("name", "unknown user"),
-                            )
-                            email = user.get("email", "no email found")
-                            print(f"Logged in as [bold]{fullname} ({email})[/]")
+                            # Prompt for a token if there is none yet, if the existing one
+                            # is rejected, or if the user wants to switch accounts.
+                            while user is None:
+                                if not token:
+                                    # NOTE: Unlike for most other values obtained from interactive inputs, it is
+                                    #       not possible to set the token via the settings. This is a security
+                                    #       precaution to prevent exporting the token under all circumstances.
+                                    #       For scripting, the correct way to set the token is through the HF_TOKEN
+                                    #       environment variable, or through the HF token file.
+                                    token = questionary.password(
+                                        "Hugging Face access token:"
+                                    ).ask()
+                                    if not token:
+                                        break
+                                    prompted_token = token
+
+                                try:
+                                    user = huggingface_hub.whoami(token)
+                                except HfHubHTTPError as error:
+                                    # Other errors (e.g. network problems) are not the token's
+                                    # fault, and a predefined action must not start asking questions.
+                                    if (
+                                        error.response.status_code != 401
+                                        or settings.model_action is not None
+                                    ):
+                                        raise
+                                    print(
+                                        "[red]Hugging Face rejected the access token.[/]"
+                                    )
+                                    token = prompted_token = None
+                                    continue
+
+                                fullname = user.get(
+                                    "fullname",
+                                    user.get("name", "unknown user"),
+                                )
+                                email = user.get("email", "no email found")
+                                print(f"Logged in as [bold]{fullname} ({email})[/]")
+
+                                if settings.model_action is None:
+                                    account = questionary.select(
+                                        "Which account do you want to upload with?",
+                                        choices=[
+                                            "This account",
+                                            "A different account",
+                                        ],
+                                        style=Style([("highlighted", "reverse")]),
+                                    ).ask()
+                                    if account is None:
+                                        user = None
+                                        break
+                                    if account == "A different account":
+                                        token = prompted_token = None
+                                        user = None
+
+                            if user is None or token is None:
+                                continue
 
                             repo_id = ask_if_unset(
                                 settings.upload_repo_id,
