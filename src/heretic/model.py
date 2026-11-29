@@ -809,6 +809,14 @@ class Model:
         # tensors of shape (prompt, component).
         module_io: ModuleIO = []
 
+        def get_last_position(tensor: Tensor) -> Tensor:
+            # Some MoE blocks (e.g. Qwen3.5-MoE) flatten their input to shape
+            # (prompt * position, component) before invoking the shared expert.
+            if tensor.dim() == 2:
+                tensor = tensor.unflatten(0, (len(prompts), -1))
+
+            return tensor[:, -1, :]
+
         def get_hook(
             layer_index: int,
             component: str,
@@ -837,8 +845,8 @@ class Model:
                 # so this extracts the input/output at the end of each prompt.
                 # Move to CPU to decouple from device assignments, which can
                 # change between model reloads in multi-GPU configurations.
-                input = inputs[0][:, -1, :].detach().clone().cpu()
-                output = outputs[:, -1, :].detach().clone().cpu()
+                input = get_last_position(inputs[0]).detach().clone().cpu()
+                output = get_last_position(outputs).detach().clone().cpu()
 
                 # The modules associated with a component (e.g. expert MLPs)
                 # are not necessarily invoked in order, nor are all of them
