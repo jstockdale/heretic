@@ -98,7 +98,7 @@ This time, the tests should **PASS** because we added the new hashes which are *
 6. After that, push the `SHA256SUMS.LABEL` files and wait for the **GitHub CI** actions to run those tests.
 
 > [!NOTE]
-> The GitHub CI actions will run the tests only if your PR is targeting the `master` branch of Heretic.
+> The GitHub CI actions will run the tests only if your PR is targeting the `main` branch of Heretic.
 
 Since **PyTorch** does *not* guarantee exact cross-system reproducibility regardless of configuration, multiple valid hashes can be provided for each output file. The above update must be performed for each `TEST_MODEL_DIR` and on each type of system *(or at least your system plus the GitHub CI, e.g. Linux or Windows + GitHub CI)*.
 
