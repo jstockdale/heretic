@@ -266,13 +266,22 @@ def load_prompts(
     specification: DatasetSpecification,
 ) -> list[Prompt]:
     if isinstance(specification, SingleDatasetSpecification):
-        return _load_prompts_single(settings, specification)
+        prompts = _load_prompts_single(settings, specification)
     else:
-        return [
+        prompts = [
             prompt
             for single_specification in specification
             for prompt in _load_prompts_single(settings, single_specification)
         ]
+
+    # Every consumer (scorers, modifiers, prefix detection) needs at least one prompt.
+    # Fail here with a clear message rather than with a division by zero later.
+    if not prompts:
+        raise ValueError(
+            f"No prompts found in {format_dataset_specification(specification)}"
+        )
+
+    return prompts
 
 
 def format_dataset_specification(specification: DatasetSpecification) -> str:
